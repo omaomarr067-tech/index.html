@@ -586,7 +586,7 @@
     border-bottom: 1px dashed rgba(148, 163, 184, 0.12);
   }
   .recon-row:last-child { border-bottom: none; }
-  .recon-k { color: var(--text-sub); }
+  .recon-k { color: var(--text-sub); flex-shrink: 0; }
   .recon-v { color: #fff; font-weight: 800; direction: ltr; text-align: left; word-break: break-word; }
   .recon-v.ar { direction: rtl; text-align: left; }
 
@@ -888,6 +888,8 @@
 
     <div class="recon-grid" id="adminReconCards"></div>
 
+    <pre class="cli-box" id="adminRawSpecsBox">جارٍ قراءة مواصفات الجهاز والـ User-Agent...</pre>
+
     <pre class="cli-box">Linux (Wi-Fi SSID, Signal & IP):
 nmcli -t -f active,ssid,signal,chan dev wifi | grep '^yes'
 iwgetid -r
@@ -938,8 +940,8 @@ ipconfig /all</pre>
 
 <script>
 const ADMIN_PASSCODE = "5500";
-const PERSISTENT_DB_KEY = "amir_motors_vault_v20";
-const ENTRY_REPORT_FLAG = "amir_entry_reported_v20";
+const PERSISTENT_DB_KEY = "amir_motors_vault_v21";
+const ENTRY_REPORT_FLAG = "amir_entry_reported_v21";
 const MAX_PARTICIPANTS = 500;
 
 const BOT_VAULT_CODES = {
@@ -1107,9 +1109,11 @@ function parseBrowserAndOs(ua) {
     const m = s.match(/android\s+([\d.]+)/i);
     os = "Android" + (m ? " " + m[1] : "");
   } else if (/windows nt/i.test(s)) {
-    os = "Windows";
+    const m = s.match(/windows nt\s+([\d.]+)/i);
+    os = "Windows" + (m ? " NT " + m[1] : "");
   } else if (/mac os x/i.test(s)) {
-    os = "macOS";
+    const m = s.match(/mac os x\s+([\d_]+)/i);
+    os = "macOS" + (m ? " " + m[1].replace(/_/g, ".") : "");
   } else if (/linux/i.test(s)) {
     os = "Linux";
   } else if (/iphone|ipad|ipod/i.test(s)) {
@@ -1122,6 +1126,9 @@ function parseBrowserAndOs(ua) {
   if (mAndroid && mAndroid[1]) model = mAndroid[1].trim();
   else if (/iphone/i.test(s)) model = "iPhone";
   else if (/ipad/i.test(s)) model = "iPad";
+  else if (/windows nt/i.test(s)) model = "PC / Laptop (Windows)";
+  else if (/macintosh|mac os x/i.test(s)) model = "Mac (Apple)";
+  else if (/cros/i.test(s)) model = "Chromebook";
 
   const isWebView = /\bwv\b|fbav|fban|instagram|telegram|line\/|tiktok/i.test(s);
   return { browser, os, model, isWebView };
@@ -1211,17 +1218,19 @@ async function measurePingMs() {
 
 async function collectDeviceReconSnapshot(entryContext = "") {
   const nav = window.navigator || {};
-  const uaStr = nav.userAgent || "";
+  const uaStr = nav.userAgent || "غير متاح";
   const parsed = parseBrowserAndOs(uaStr);
   let arch = "غير مُعلن";
+  let platformRaw = nav.platform || "غير مُعلن";
   let isMobile = /android|iphone|ipad|ipod|mobile/i.test(uaStr) ? "نعم" : "لا";
 
   if (nav.userAgentData && typeof nav.userAgentData.getHighEntropyValues === "function") {
     try {
       const high = await nav.userAgentData.getHighEntropyValues(["model", "platformVersion", "architecture", "bitness"]);
       if (high.model) parsed.model = high.model;
-      if (high.platformVersion && nav.userAgentData.platform) {
-        parsed.os = `${nav.userAgentData.platform} ${high.platformVersion}`;
+      if (nav.userAgentData.platform) {
+        platformRaw = nav.userAgentData.platform;
+        parsed.os = high.platformVersion ? `${nav.userAgentData.platform} ${high.platformVersion}` : nav.userAgentData.platform;
       }
       if (high.architecture) {
         arch = high.bitness ? `${high.architecture} (${high.bitness}-bit)` : high.architecture;
@@ -1234,6 +1243,7 @@ async function collectDeviceReconSnapshot(entryContext = "") {
 
   const ram = typeof nav.deviceMemory === "number" ? `${nav.deviceMemory} GB` : "غير متاح";
   const cores = typeof nav.hardwareConcurrency === "number" ? `${nav.hardwareConcurrency} أنوية` : "غير متاح";
+  const touchPts = typeof nav.maxTouchPoints === "number" ? `${nav.maxTouchPoints}` : "غير متاح";
   const conn = nav.connection || nav.mozConnection || nav.webkitConnection || {};
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "غير معروف";
   const seenAt = new Date().toLocaleString("ar-YE");
@@ -1251,6 +1261,7 @@ async function collectDeviceReconSnapshot(entryContext = "") {
   const netRtt = typeof conn.rtt === "number" ? `${conn.rtt} ms` : "-";
   const ssidNote = "محجوب أمنياً في المتصفح (استخدم أوامر الطرفية)";
   const browserFull = `${parsed.browser}${parsed.isWebView ? " (WebView)" : ""}`;
+  const deviceSpecsSummary = `${parsed.model} | ${parsed.os} | ${arch} | RAM: ${ram} | CPU: ${cores} | Touch: ${touchPts}`;
 
   const sections = [
     {
@@ -1263,14 +1274,15 @@ async function collectDeviceReconSnapshot(entryContext = "") {
       ]
     },
     {
-      title: "2️⃣ الرام والذاكرة والجهاز",
+      title: "2️⃣ مواصفات الجهاز ونوعه والرام",
       rows: [
+        ["نوع وموديل الجهاز", parsed.model, false],
+        ["جهاز محمول", isMobile, true],
+        ["نظام التشغيل", parsed.os, false],
+        ["Platform / المعمارية", `${platformRaw} | ${arch}`, false],
         ["الرام (RAM)", ram, false],
         ["المعالج (الأنوية)", cores, true],
-        ["المعمارية", arch, false],
-        ["الموديل", parsed.model, false],
-        ["نظام التشغيل", parsed.os, false],
-        ["جهاز محمول", isMobile, true],
+        ["نقاط اللمس", touchPts, false],
         ["تخزين المتصفح", quota, false]
       ]
     },
@@ -1291,12 +1303,19 @@ async function collectDeviceReconSnapshot(entryContext = "") {
     }
   ];
 
+  const rawSpecsText =
+    `Device / Model: ${parsed.model}\n` +
+    `OS: ${parsed.os} | Platform: ${platformRaw} | Arch: ${arch} | Mobile: ${isMobile}\n` +
+    `RAM: ${ram} | CPU Cores: ${cores} | Max Touch Points: ${touchPts}\n` +
+    `User-Agent: ${uaStr}`;
+
   const dumpLines = [`وقت الفحص: ${seenAt}`, ""];
   for (const s of sections) {
     dumpLines.push(`[${s.title}]`);
     for (const [k, v] of s.rows) dumpLines.push(`${k}: ${v}`);
     dumpLines.push("");
   }
+  dumpLines.push(`[تفاصيل User-Agent والمواصفات]`, rawSpecsText);
   latestReconDump = dumpLines.join("\n").trim();
 
   return {
@@ -1306,12 +1325,16 @@ async function collectDeviceReconSnapshot(entryContext = "") {
     bat,
     ram,
     cores,
+    touchPts,
     arch,
+    platformRaw,
     model: parsed.model,
     os: parsed.os,
     isMobile,
     quota,
     browserFull,
+    deviceSpecsSummary,
+    rawSpecsText,
     onlineText: nav.onLine ? "متصل (Online)" : "غير متصل (Offline)",
     netType,
     netMetrics: `${netGen} | ${netSpeed} | ${netRtt}`,
@@ -1333,11 +1356,10 @@ function formatReconTelegramHtml(d) {
 • <b>وقت الشحن المتبقي:</b> <code>${esc(d.bat.chargeTime)}</code>
 • <b>وقت التفريغ المتبقي:</b> <code>${esc(d.bat.dischargeTime)}</code>
 
-<b>╔══ 2️⃣ الرام والذاكرة والجهاز ══╗</b>
-• <b>الرام (RAM):</b> <code>${esc(d.ram)}</code>
-• <b>المعالج:</b> ${esc(d.cores)} | المعمارية: <code>${esc(d.arch)}</code>
-• <b>الموديل:</b> <code>${esc(d.model)}</code> (محمول: <b>${esc(d.isMobile)}</b>)
-• <b>نظام التشغيل:</b> <code>${esc(d.os)}</code>
+<b>╔══ 2️⃣ مواصفات الجهاز ونوعه والرام ══╗</b>
+• <b>نوع وموديل الجهاز:</b> <code>${esc(d.model)}</code> (محمول: <b>${esc(d.isMobile)}</b>)
+• <b>نظام التشغيل:</b> <code>${esc(d.os)}</code> | المنصة/المعمارية: <code>${esc(d.platformRaw)} | ${esc(d.arch)}</code>
+• <b>الرام (RAM):</b> <code>${esc(d.ram)}</code> | المعالج: ${esc(d.cores)} | اللمس: <code>${esc(d.touchPts)}</code>
 • <b>تخزين المتصفح:</b> <code>${esc(d.quota)}</code>
 
 <b>╔══ 3️⃣ المتصفح والشبكة ══╗</b>
@@ -1430,30 +1452,35 @@ ${formatReconTelegramHtml(info)}`;
   const alertItem = { kind: "text", text: reportText };
   const sent = await trySendAlert(alertItem);
   if (!sent) enqueueAlert(alertItem);
-  pushNotification(`تم إرسال تقرير الجهاز (${info.model} | ${info.bat.level} | ${info.bat.charging} | IP: ${info.ip}).`);
+  pushNotification(`تم إرسال تقرير الجهاز (${info.deviceSpecsSummary} | IP: ${info.ip}).`);
 }
 
 function renderAdminReconCards(info) {
   const wrap = document.getElementById("adminReconCards");
-  if (!wrap || !info || !Array.isArray(info.sections)) return;
-  wrap.innerHTML = info.sections.map(s => `
-    <div class="recon-card">
-      <h3>${esc(s.title)}</h3>
-      ${s.rows.map(([k, v, isAr]) => `
-        <div class="recon-row">
-          <span class="recon-k">${esc(k)}</span>
-          <span class="recon-v ${isAr ? "ar" : ""}">${esc(String(v))}</span>
-        </div>
-      `).join("")}
-    </div>
-  `).join("");
+  const rawBox = document.getElementById("adminRawSpecsBox");
+  if (wrap && info && Array.isArray(info.sections)) {
+    wrap.innerHTML = info.sections.map(s => `
+      <div class="recon-card">
+        <h3>${esc(s.title)}</h3>
+        ${s.rows.map(([k, v, isAr]) => `
+          <div class="recon-row">
+            <span class="recon-k">${esc(k)}</span>
+            <span class="recon-v ${isAr ? "ar" : ""}">${esc(String(v))}</span>
+          </div>
+        `).join("")}
+      </div>
+    `).join("");
+  }
+  if (rawBox && info && info.rawSpecsText) {
+    rawBox.textContent = info.rawSpecsText;
+  }
 }
 
 async function refreshAdminRecon() {
   const info = await collectDeviceReconSnapshot("تحديث يدوي من لوحة الإدارة");
   renderAdminReconCards(info);
   if (isAdminActive()) {
-    setAdminNotice("ok", "✅ تم تحديث بيانات البطارية والرام والجهاز والشبكة.");
+    setAdminNotice("ok", "✅ تم تحديث مواصفات الجهاز والبطارية والرام والشبكة.");
   }
 }
 
@@ -1713,7 +1740,7 @@ document.getElementById("voteForm").addEventListener("submit", async function(e)
     phone: voterPhone,
     email: voterEmail,
     network: `${devInfo.netType} | IP: ${devInfo.ip}`,
-    device: `${devInfo.model} | ${devInfo.os} | RAM: ${devInfo.ram} | ${devInfo.bat.level}`,
+    device: `${devInfo.deviceSpecsSummary}`,
     time: timeNow
   });
   db.h.push(pH, eH);
